@@ -1,0 +1,1 @@
+{"name":"english-reading-workspace","private":true,"type":"module","scripts":{"test":"node --test tests/*.test.js","start":"python -m http.server 5173 --directory site"}}

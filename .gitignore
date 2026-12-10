@@ -1,0 +1,9 @@
+docs/
+progress.txt
+node_modules/
+test-results/
+.playwright/
+*.log
+*.zip
+*.json.bak
+scripts/
