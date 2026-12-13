@@ -16,6 +16,8 @@ export const freshState = () => ({
   startedAt: Date.now(),
   courseReviews: {},
   firstAnswers: {},
+  recognition: {},
+  assisted: {},
   newWords: {},
   legacyCompleted: 0,
   reviewSession: null,
@@ -47,12 +49,14 @@ export function completeLesson(state, id, answers, now = Date.now()) {
   return true;
 }
 export const tokenize = (text) =>
-  text.match(/[A-Za-z]+(?:['’][A-Za-z]+)*(?:-[A-Za-z]+)*|[^A-Za-z]+/g) || [];
+  text.match(
+    /[A-Za-zÉé]+(?:['’][A-Za-zÉé]+)*(?:-[A-Za-zÉé]+)*|[^A-Za-zÉé]+/g,
+  ) || [];
 export function addWord(state, en, zh, lesson = 0, now = Date.now()) {
   en = String(en).toLowerCase().trim();
   zh = String(zh).trim();
   if (
-    !/^[a-z][a-z '\-’]{0,79}$/.test(en) ||
+    !/^[a-z][a-zé '\-’]{0,79}$/.test(en) ||
     !zh ||
     zh.length > 200 ||
     ["constructor", "prototype"].includes(en)
@@ -155,8 +159,9 @@ export function wordLoad(s, now = Date.now()) {
   return {
     overdue,
     used,
-    remainingNew: overdue >= 24 ? 0 : Math.max(0, 8 - used),
-    reviewLimit: 24,
+    remainingNew:
+      overdue >= 24 ? 0 : Math.max(0, (s.minutes === 15 ? 4 : 8) - used),
+    reviewLimit: s.minutes === 15 ? 8 : s.minutes === 30 ? 12 : 24,
   };
 }
 export function learnBankWord(s, word, correct, now = Date.now()) {
@@ -177,8 +182,13 @@ export function weeklyPlan(s, now = Date.now()) {
   const origin = new Date(s.startedAt);
   origin.setHours(0, 0, 0, 0);
   return Array.from({ length: 7 }, (_, i) => {
-    const at = today + i * DAY;
-    const day = Math.floor((at - origin.getTime()) / DAY);
+    const date = new Date(today);
+    date.setDate(date.getDate() + i);
+    const at = date.getTime();
+    const day = Math.round((at - origin.getTime()) / DAY);
+    const tomorrow = new Date(at);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const inDay = (r) => (i === 0 || r.due >= at) && r.due < tomorrow.getTime();
     return {
       date: localDay(at),
       type:
@@ -187,10 +197,9 @@ export function weeklyPlan(s, now = Date.now()) {
           : ((day % 7) + 7) % 7 === 6
             ? "reading"
             : "lesson",
+      wordCount: Object.values(s.words).filter(inDay).length,
       courseIds: Object.values(s.courseReviews)
-        .filter((r) =>
-          i === 0 ? r.due < at + DAY : r.due >= at && r.due < at + DAY,
-        )
+        .filter(inDay)
         .map((r) => r.lessonId),
     };
   });
@@ -377,6 +386,27 @@ export function validateState(raw) {
     )
       fail();
     out.firstAnswers[id] = [...a];
+  }
+  // Optional fields keep existing v2 backups valid without guessing past results.
+  for (const key of ["recognition", "assisted"]) {
+    if (raw[key] === undefined) continue;
+    if (!raw[key] || typeof raw[key] !== "object" || Array.isArray(raw[key]))
+      fail();
+    for (const [id, value] of Object.entries(raw[key])) {
+      if (!/^[1-9]\d*$/.test(id) || Number(id) > 120) fail();
+      if (key === "assisted") {
+        if (value !== true) fail();
+        out.assisted[id] = true;
+      } else {
+        if (
+          !Array.isArray(value) ||
+          value.length > 10 ||
+          value.some((v) => v !== null && typeof v !== "boolean")
+        )
+          fail();
+        out.recognition[id] = value.slice();
+      }
+    }
   }
   for (const [date, n] of Object.entries(raw.newWords)) {
     if (

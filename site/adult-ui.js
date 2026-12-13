@@ -3,16 +3,16 @@ import {
   weeklyPlan,
   dueCourseReviews,
   localDay,
-} from "./adult-core.js";
+} from "./adult-core.js?v=3";
 export function renderPlan(state, lessons, h) {
   const { button, esc } = h;
   const due = dueCourseReviews(state);
-  return `<div class="page-heading"><div><h1>复习计划</h1><p>每天先处理到期内容。课程复习按学完后第 1、3、7、14、30 天安排，答错会缩短间隔。五轮完成后每30天继续巩固，提前练习不推进正式计划。</p></div></div><section class="prescription"><h2>今天要做什么</h2><p>${wordLoad(state).overdue} 个到期词，${due.length} 节到期课程。复习多时减少新词，不清除或隐藏实际待办。</p>${button("开始到期词复习", "review", "primary")}${button("学习今天的高频词", "bank", "outline")}</section><div class="week-grid">${weeklyPlan(
+  return `<div class="page-heading"><div><h1>复习计划</h1><p>每天先处理到期内容。课程复习按学完后第 1、3、7、14、30 天安排，答错会缩短间隔。五轮完成后每30天继续巩固，提前练习不推进正式计划。</p></div></div><section class="prescription"><h2>今天要做什么</h2><p>${wordLoad(state).overdue} 个到期词，${due.length} 节到期课程。下方按日期汇总，今天包含逾期和稍后到期的任务。</p>${button("开始到期词复习", "review", "primary")}${button("学习今天的高频词", "bank", "outline")}</section><div class="week-grid">${weeklyPlan(
     state,
   )
     .map(
       (d, i) =>
-        `<section class="day-cell ${i === 0 ? "today" : ""}"><strong>${i === 0 ? "今天" : new Date(d.date + "T12:00:00").toLocaleDateString("zh-CN", { weekday: "short" })}</strong><small>${d.date.slice(5)}</small><p>${{ lesson: "新课 + 到期复习", review: "复习日，优先巩固", reading: "泛读日，读一篇新文章" }[d.type]}</p><span>${d.courseIds.length} 节课程复习</span></section>`,
+        `<section class="day-cell ${i === 0 ? "today" : ""}"><strong>${i === 0 ? "今天" : new Date(d.date + "T12:00:00").toLocaleDateString("zh-CN", { weekday: "short" })}</strong><small>${d.date.slice(5)}</small><p>${{ lesson: "新课 + 到期复习", review: "复习日，优先巩固", reading: "泛读日，读一篇新文章" }[d.type]}</p><span>${d.wordCount} 词 · ${d.courseIds.length} 节课</span></section>`,
     )
     .join("")}</div><h2 class="block-title">课程复习清单</h2>${
     Object.values(state.courseReviews).length
@@ -20,7 +20,7 @@ export function renderPlan(state, lessons, h) {
           .sort((a, b) => a.due - b.due)
           .map(
             (r) =>
-              `<div class="review-course"><div><strong>第 ${r.lessonId} 课 · ${esc(lessons[r.lessonId - 1].title)}</strong><p>${new Date(r.due).toLocaleDateString("zh-CN")} · ${r.due <= Date.now() ? "已到期" : "尚未到期"} · 已复习 ${r.count} 次</p></div>${button(r.due <= Date.now() ? "重新检验" : "提前练习", "course-review", "outline", `data-id="${r.lessonId}"`)}</div>`,
+              `<div class="review-course"><div><strong>第 ${r.lessonId} 课 · ${esc(lessons[r.lessonId - 1].title)}</strong><p>${new Date(r.due).toLocaleString("zh-CN", { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })} · ${r.due <= Date.now() ? "已到期" : "尚未到期"} · 已复习 ${r.count} 次</p></div>${button(r.due <= Date.now() ? "重新检验" : "提前练习", "course-review", "outline", `data-id="${r.lessonId}"`)}</div>`,
           )
           .join("")
       : `<p class="fine">完成第一课后，会在这里生成具体的复习日期。</p>`
@@ -35,7 +35,7 @@ export function renderPlan(state, lessons, h) {
           )
           .join("")
       : "<p>完成课程复习后显示日期与结果，最多展示最近20次。</p>"
-  }</section><section class="settings-section"><h2>每周如何安排</h2><p>以首次使用日为起点，每周前五天安排新课与到期复习，第六天集中巩固，第七天阅读陌生材料。每单元第 9 课是混合复习，第 10 课是综合检查。课数决定进度，日历只是可调整的安排。</p><p>每次词汇复习先回忆，再看答案。课程复习需要重新做语法与理解题，有错题就次日再检验。日期是实用调度规则，不是对你个人效果的保证。</p></section>`;
+  }</section><section class="settings-section"><h2>每周如何安排</h2><p>以首次使用日为起点，每周前五天安排新课与到期复习，第六天集中巩固，第七天阅读陌生材料。每单元第 9 课是用新材料复习句型，含新词，第 10 课是综合检查。课数决定进度，日历只是可调整的安排。</p><p>每次词汇复习先回忆，再看答案。课程复习需要重新做语法与理解题，有错题就次日再检验。日期是实用调度规则，不是对你个人效果的保证。</p></section>`;
 }
 export function renderGrammar(state, lessons, h) {
   const { esc, button } = h;
@@ -49,7 +49,7 @@ export function renderBank(state, lexicon, h) {
   const { esc, button } = h;
   const load = wordLoad(state),
     seen = lexicon.filter((w) => Object.hasOwn(state.words, w.en)).length;
-  return `<div class="page-heading"><div><h1>3000 高频词学习</h1><p>按常用程度积累，专项新词每日最多 8 个。课程中新收的词也会占用这项额度。英文界面与日常文章仍需要语法和语境练习。</p></div></div><section class="bank-intro"><div><strong>${seen}<small> / ${lexicon.length}</small></strong><p>已收入个人词库，尚不等于全部记住</p></div><div><strong>${load.remainingNew}<small> 个</small></strong><p>今天专项最多可新增，各模块已收入 ${load.used} 个</p></div><div>${button(load.remainingNew ? "开始一组新词" : "复习已学词", load.remainingNew ? "bank-start" : "review", "primary")}</div></section><p class="fine">${load.overdue >= 24 ? "到期词较多，暂停新增，先完成复习。" : "每个词先看意思，再通过一次词义回忆检查。失败的词会在短间隔后回来。"} 先学主线时，新收的重点词也占用专项额度。手动继续更多课程不会被锁住，建议分次学习，主线已收录的词会跳过。</p><div class="word-table"><div class="word-table-head"><span>词条</span><span>常见释义</span><span>状态</span></div>${lexicon
+  return `<div class="page-heading"><div><h1>3000 高频词学习</h1><p>按常用程度积累，专项新词每日最多 ${state.minutes === 15 ? 4 : 8} 个。课程中新收的词也会占用这项额度。英文界面与日常文章仍需要语法和语境练习。</p></div></div><section class="bank-intro"><div><strong>${seen}<small> / ${lexicon.length}</small></strong><p>已收入个人词库，尚不等于全部记住</p></div><div><strong>${load.remainingNew}<small> 个</small></strong><p>今天专项最多可新增，各模块已收入 ${load.used} 个</p></div><div>${button(load.remainingNew ? "开始一组新词" : "复习已学词", load.remainingNew ? "bank-start" : "review", "primary")}</div></section><p class="fine">${load.overdue >= 24 ? "到期词较多，暂停新增，先完成复习。" : "每个词先看意思，再通过一次词义回忆检查。失败的词会在短间隔后回来。"} 先学主线时，新收的重点词也占用专项额度。手动继续更多课程不会被锁住，建议分次学习，主线已收录的词会跳过。</p><div class="word-table"><div class="word-table-head"><span>词条</span><span>常见释义</span><span>状态</span></div>${lexicon
     .slice(0, 100)
     .map(
       (w) =>

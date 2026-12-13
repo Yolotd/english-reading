@@ -1,5 +1,15 @@
-import { stages, lessons } from "./data/adult/index.js";
-import { earlyGlossary } from "./data/curriculum.js";
+import { stages, lessons } from "./course.js?v=3";
+import { readingGlossary } from "./data/reading-glossary.js";
+import { contexts } from "./data/contexts.js";
+import { transferGlossary } from "./data/transfer.js";
+import { helperGlossary } from "./data/bridges.js";
+import {
+  batchSize,
+  chooseMeanings,
+  inContext,
+  recordRecognition,
+  guidedLines,
+} from "./coaching.js?v=3";
 import { interfaceCases } from "./data/interface-lab.js";
 import { lexicon } from "./data/lexicon.js";
 import {
@@ -8,7 +18,7 @@ import {
   grammarCard,
   renderBank,
   renderBankSession,
-} from "./adult-ui.js";
+} from "./adult-ui.js?v=3";
 import { articles as legacyArticles } from "./data/library.js";
 const articles = legacyArticles.filter((a) => a.level >= 2);
 import {
@@ -28,7 +38,7 @@ import {
   wordLoad,
   learnBankWord,
   recordFirstAnswer,
-} from "./adult-core.js";
+} from "./adult-core.js?v=3";
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) =>
@@ -176,14 +186,17 @@ const baseDict = Object.fromEntries(lexicon.map((w) => [w.en, w.zh]));
 for (const w of lexicon) {
   for (const form of w.forms.split("/")) {
     const parts = form.split(":");
-    if (parts.length === 2)
+    if (parts.length === 2 && /^[spdi3rt]$/.test(parts[0]))
       for (const value of parts[1].split(",")) {
-        if (/^[a-z]+$/.test(value) && !Object.hasOwn(baseDict, value))
+        if (
+          /^[a-z]+(?:[\x27-][a-z]+)*$/.test(value) &&
+          !Object.hasOwn(baseDict, value)
+        )
           baseDict[value] = w.zh;
       }
   }
 }
-Object.assign(dict, earlyGlossary);
+Object.assign(dict, readingGlossary, transferGlossary, helperGlossary);
 dict.water = "水；浇水（作动作时）";
 function lookup(w) {
   const key = w.toLowerCase().replaceAll("’", "'");
@@ -201,6 +214,15 @@ function lookup(w) {
           : "";
 }
 function toast(message) {
+  const dialog = $("#word-dialog");
+  if (dialog.open) {
+    dialog.querySelector("[role=status]")?.remove();
+    const messageBox = document.createElement("p");
+    messageBox.setAttribute("role", "status");
+    messageBox.textContent = message;
+    dialog.append(messageBox);
+    return;
+  }
   $("#toast").textContent = message;
   $("#toast").classList.add("visible");
   clearTimeout(toast.timer);
@@ -275,6 +297,7 @@ function words(text) {
 }
 function nav(v) {
   view = v;
+  $("#toast").classList.remove("visible");
   session = null;
   review = null;
   reading = null;
@@ -302,8 +325,15 @@ function render() {
       .join(
         "",
       )}</nav><div class="sidebar-bottom"><span class="tiny-book">Aa</span><p>词汇、语法、阅读，<br>一步步用起来。</p><small>进度仅保存在当前浏览器</small></div></aside><div class="workspace"><header class="topbar"><span>你的英语阅读练习</span><span class="local-badge"><i></i> ${storageOK ? "本机保存" : "临时模式，请备份"}</span></header><main id="main" tabindex="-1">${bank ? renderBankSession(bank, { esc, button }) : review ? renderReview() : session ? renderLesson() : reading ? renderReading() : grammarDetail ? grammarDetailPage() : view === "home" ? home(next) : view === "path" ? path() : view === "grammar" ? renderGrammar(state, lessons, { esc, button }) : view === "lab" ? renderLab() : view === "plan" ? renderPlan(state, lessons, { esc, button }) : view === "bank" ? renderBank(state, lexicon, { esc, button }) : view === "library" ? library() : view === "words" ? vocabulary() : settings()}</main><footer>慢慢读 · 成人实用英语<span>语法 · 词汇 · 阅读 · 复习</span></footer></div>`;
-  if (session || review)
-    requestAnimationFrame(() => $("#main")?.focus({ preventScroll: true }));
+  if (session || review) $("#main")?.focus({ preventScroll: true });
+  if (
+    session &&
+    !session.revealed &&
+    window.scrollY > 100 &&
+    session.grammarChoice == null &&
+    session.selected === null
+  )
+    $("#main")?.scrollIntoView({ block: "start" });
 }
 function home(next) {
   const load = wordLoad(state),
@@ -314,15 +344,80 @@ function home(next) {
       : reviews.length
         ? lessons[reviews[0].lessonId - 1]
         : next || lessons[0];
-  return `<section class="page-heading"><div><span class="eyebrow">每天 30 分钟，可分两次</span><h1>把英语用在你的日常里。</h1><p>看懂英文界面、工作邮件和日常文章。词汇、语法与阅读一起练，复习有明确安排。</p></div></section>${state.legacyCompleted ? `<p class="migration-note">旧版 ${state.legacyCompleted} 课记录已保留，词库已带入。新版课程重新编号，原始浏览器记录未覆盖。</p>` : ""}<div class="home-grid"><section class="today-panel"><div class="lesson-top"><span class="pill">${next ? `第 ${current.id} 课 / 共 120 课${reviews.length || state.reviewSession ? " · 复习" : ""}` : "主线已学完，继续独立阅读"}</span><span>${state.minutes} 分钟，可拆分</span></div><div class="today-copy"><h2>${next ? esc(current.title) : "检验陌生文章的理解"}</h2><p>${esc(current.goal)}</p></div><div class="sentence-preview"><span class="preview-label">本课语法 · ${esc(current.grammar.name)}</span><p lang="en">${esc(current.sentences[0].en)}</p><p class="preview-meaning">${esc(current.sentences[0].zh)}</p><div class="preview-line"><span>${esc(current.grammar.form)}</span></div></div>${button(next ? (reviews.length || state.reviewSession ? "先完成到期复习" : "开始今日课程") : "去阅读练习", next ? "daily" : "nav", "primary", next ? `data-id="${next.id}"` : 'data-view="library"')}<p class="quiet-note">${reviews.length ? `${reviews.length} 节课程到期需重温。` : "学完后自动安排第 1、3、7、14、30 天课程复习。"}</p></section><aside class="home-right"><section class="stats-panel"><div class="section-top"><h2>学习记录</h2><span class="mini-seed">◒</span></div><div class="big-number">${state.completed.length}<small>/ 120 课</small></div><div class="progress-track"><div style="width:${(state.completed.length / 120) * 100}%"></div></div><div class="stat-row"><span>个人词库</span><strong>${Object.keys(state.words).length} <small>个词与短语</small></strong></div><p class="fine">课程通过与词库数量都不等于独立阅读能力。首次答题正确率在课程目录查看。</p></section><section class="review-panel"><div class="section-top"><h2>今天的复习与新词</h2><span class="clock">◷</span></div><p>${load.overdue} 个词到期 · 最多新增 ${load.remainingNew} 个高频词</p>${button("查看复习安排", "nav", "text-button", 'data-view="plan"')}${button("学习高频词", "bank", "text-button")}</section></aside></div><section class="prescription"><h2>前 15 分钟，词汇与复习</h2><p>先回忆到期词，再学一组新词。建议每天新增约 8 个词，课程中新收的词也计入额度。到期词过多会暂停词汇专项新增。</p>${button("练习英文界面", "nav", "outline", 'data-view="lab"')}<h2>后 15 分钟，语法与阅读</h2><p>讲清一个语法规则，在例句和成人场景文章里使用，再做理解检查。</p><p class="fine">${plan.type === "review" ? "今天建议集中复习，回到旧课重新检验。" : plan.type === "reading" ? "今天建议泛读，选一篇没读过的文章。" : "今天建议学习新课，同时完成到期复习。"}</p></section><section class="below"><div class="section-top"><h2>十二个单元，逐步进入长文</h2>${button("查看全部课程", "nav", "text-button", 'data-view="path"')}</div><div class="milestones">${stages.map((st, i) => `<button class="milestone" data-action="stage" data-stage="${i}"><span class="stage-num">${i + 1}</span><div><h3>${esc(st.title)}</h3><p>${esc(st.subtitle)}</p></div></button>`).join("")}</div></section>`;
+  const isReview = Boolean(reviews.length || state.reviewSession);
+  const done = !next && !isReview;
+  const entries = Object.entries(state.firstAnswers).filter(
+    ([, r]) => r[3] != null,
+  );
+  const independent = entries.filter(
+    ([id, r]) => r[3] && !state.assisted[id],
+  ).length;
+  const resume = state.cursor;
+  const bridge = current.bridge;
+  const preview = bridge
+    ? phraseLine(bridge.lines[0])
+    : `<p lang="en">${esc(current.sentences[0].en)}</p>`;
+  const goal = bridge?.focus || current.goal;
+  const dailyLabel = isReview
+    ? "继续课程复习"
+    : resume
+      ? "接着上次学"
+      : load.overdue
+        ? "先复习到期词"
+        : "开始今日课程";
+  const pace =
+    state.minutes === 15
+      ? ["先用 5 分钟回忆", "再用 10 分钟读句子"]
+      : state.minutes === 30
+        ? ["前 15 分钟 · 回忆和认词", "后 15 分钟 · 从句子读到短文"]
+        : ["前 15 分钟 · 回忆和认词", "后 30 分钟 · 精读与独立阅读"];
+  return `<section class="page-heading"><div><span class="eyebrow">每天 ${state.minutes} 分钟 · 随时可以停下</span>
+    <h1>把英语用在你的日常里。</h1></div></section>
+    ${state.legacyCompleted ? `<p class="migration-note">旧版 ${state.legacyCompleted} 课记录已保留，词库已带入。新版课程重新编号，原始浏览器记录未覆盖。</p>` : ""}
+    <div class="home-grid"><section class="today-panel">
+    <div class="lesson-top"><span class="pill">${done ? "独立阅读" : `第 ${current.id} 课 / 共 120 课${isReview ? " · 复习" : ""}`}</span>
+    <span>${done ? "主线完成" : isReview ? "语法和阅读自测" : esc(stages[current.stage].title)}</span></div>
+    <div class="today-copy"><h2>${done ? "找一篇没读过的文章" : esc(current.title)}</h2>
+    <p>${done ? "先读标题和首段，说出谁做了什么，再用正文核对。" : isReview ? "先不看提示做题，卡住时可以重看语法和原文。" : esc(goal)}</p></div>
+    ${
+      done || isReview
+        ? ""
+        : `<div class="sentence-preview"><span class="preview-label">${bridge ? "按意思分开读 · 点英文查词" : "本课例句"}</span>
+      ${preview}<p class="preview-meaning">${esc(current.sentences[0].zh)}</p></div>`
+    }
+    <div class="wrap-actions start-actions">
+    ${done ? button("去阅读练习", "nav", "primary", 'data-view="library"') : button(dailyLabel, "daily", "primary", `data-id="${current.id}"`)}
+    ${next && (isReview || (load.overdue && !resume)) ? button(`直接学第 ${next.id} 课`, "lesson", "outline", `data-id="${next.id}"`) : ""}
+    </div><p class="quiet-note">${
+      isReview
+        ? "复习与新课分别保存进度。"
+        : done
+          ? "还可以粘贴自己想读的英文。"
+          : resume
+            ? `上次停在${["认词", "例句与语法", "阅读", "理解题"][resume.step]}。`
+            : `先试 ${batchSize(state, current.id)} 个词。不认识就点“教我这个词”，不用猜。`
+    }</p></section>
+    <aside class="home-right"><section class="stats-panel"><div class="section-top"><h2>学习记录</h2></div>
+    <div class="big-number">${state.completed.length}<small>/ 120 课</small></div>
+    <div class="progress-track"><div style="width:${state.completed.length / 1.2}%"></div></div>
+    <div class="stat-row"><span>新句首次答对且未查词</span><strong>${entries.length ? `${independent} / ${entries.length}` : "待练习"}</strong></div>
+    <p class="fine">每课最后用一句新英文试试，重做保留首答。</p></section>
+    <section class="review-panel"><div class="section-top"><h2>到期复习</h2></div>
+    <p>${load.overdue} 个词 · ${reviews.length} 节课</p>
+    ${load.overdue ? button("复习到期词", "review", "outline") : ""}
+    ${button("查看复习安排", "nav", "text-button", 'data-view="plan"')}</section></aside></div>
+    <section class="prescription"><h2>${pace[0]}</h2><p>先回忆到期词。卡住就看例句，认不出的词约 10 分钟后再练。${load.remainingNew ? "先学课内词，有余力再补高频词。" : "今天先不加专项新词。"}</p>
+    <h2>${pace[1]}</h2><p>遮住中文读一遍，说出谁做了什么。再看语法，回到原文找答案。一课可以分几天学完。</p>
+    ${button("练习英文界面", "nav", "outline", 'data-view="lab"')}
+    <p class="fine">${plan.type === "review" ? "今天建议集中复习。" : plan.type === "reading" ? "今天建议泛读，选一篇没读过的文章。" : "课程复习安排在学完后第 1、3、7、14、30 天，答错后次日再练。"}</p></section><section class="below"><div class="section-top"><h2>十二个单元，逐步进入长文</h2>${button("查看全部课程", "nav", "text-button", 'data-view="path"')}</div><div class="milestones">${stages.map((st, i) => `<button class="milestone" data-action="stage" data-stage="${i}"><span class="stage-num">${i + 1}</span><div><h3>${esc(st.title)}</h3><p>${esc(st.subtitle)}</p></div></button>`).join("")}</div></section>`;
 }
 
 function path() {
-  return `<div class="page-heading"><div><h1>学习路线</h1><p>从短句起步，逐步减少提示。每单元第 9 课复习，第 10 课做综合阅读，走多快由你决定。</p></div></div><div class="stage-tabs" role="group" aria-label="学习阶段">${stages.map((s, i) => button(`${i + 1} ${esc(s.title)}`, "stage", i === filter ? "chosen" : "", `data-stage="${i}" aria-pressed="${filter === i}"`)).join("")}</div><section class="stage-banner"><span class="stage-num">${filter + 1}</span><div><h2>${esc(stages[filter].title)}</h2><p>${esc(stages[filter].description)}</p></div><span>${lessons.filter((l) => l.stage === filter && state.completed.includes(l.id)).length} / 10 完成</span></section><div class="lesson-list">${lessons
+  return `<div class="page-heading"><div><h1>学习路线</h1><p>从短句起步，逐步减少提示。每单元第 9 课用新场景复习句型，第 10 课做综合阅读，走多快由你决定。</p></div></div><div class="stage-tabs" role="group" aria-label="学习阶段">${stages.map((s, i) => button(`${i + 1} ${esc(s.title)}`, "stage", i === filter ? "chosen" : "", `data-stage="${i}" aria-pressed="${filter === i}"`)).join("")}</div><section class="stage-banner"><span class="stage-num">${filter + 1}</span><div><h2>${esc(stages[filter].title)}</h2><p>${esc(stages[filter].description)}</p></div><span>${lessons.filter((l) => l.stage === filter && state.completed.includes(l.id)).length} / 10 完成</span></section><div class="lesson-list">${lessons
     .filter((l) => l.stage === filter)
     .map(
       (l) =>
-        `<button class="lesson-row" data-action="lesson" data-id="${l.id}"><span class="lesson-index ${state.completed.includes(l.id) ? "done" : ""}">${state.completed.includes(l.id) ? "✓" : String(l.id).padStart(2, "0")}</span><div><h3>${esc(l.title)}</h3><p>${esc(l.goal)}</p>${state.firstAnswers[l.id] ? `<small class="first-score">首次作答 ${state.firstAnswers[l.id].filter((x) => x === true).length} / ${state.firstAnswers[l.id].filter((x) => x !== null).length} 正确</small>` : ""}</div><span class="lesson-meta">${l.kind === "checkpoint" ? "综合检验" : l.kind === "review" ? "单元复习" : "词汇 + 语法 + 阅读"}<b>›</b></span></button>`,
+        `<button class="lesson-row" data-action="lesson" data-id="${l.id}"><span class="lesson-index ${state.completed.includes(l.id) ? "done" : ""}">${state.completed.includes(l.id) ? "✓" : String(l.id).padStart(2, "0")}</span><div><h3>${esc(l.title)}</h3><p>${esc(l.goal)}</p>${state.firstAnswers[l.id] ? `<small class="first-score">首次作答 ${state.firstAnswers[l.id].filter((x) => x === true).length} / ${state.firstAnswers[l.id].filter((x) => x !== null).length} 正确</small>` : ""}</div><span class="lesson-meta">${l.kind === "checkpoint" ? "综合检验" : l.kind === "review" ? "句型复习 · 含新词" : "词汇 + 语法 + 阅读"}<b>›</b></span></button>`,
     )
     .join(
       "",
@@ -332,6 +427,10 @@ function startLesson(id, resume = false, asReview = false) {
   const l = lessons.find((l) => l.id === id);
   if (!l) return;
   view = "home";
+  grammarDetail = null;
+  review = null;
+  bank = null;
+  reading = null;
   const c =
     asReview && state.reviewSession?.lesson === id
       ? state.reviewSession
@@ -345,18 +444,18 @@ function startLesson(id, resume = false, asReview = false) {
     revealed: false,
     answers: [],
     selected: null,
-    mode: "original",
+    mode: id <= 20 ? "chunks" : "original",
     asReview,
     reviewClean: true,
     grammarChoice: null,
-    grammarPassed: false,
+    groupStart: c?.index || 0,
+    groupTarget: batchSize(state, id),
   };
   if (asReview) {
     session.step = c?.step || 1;
     session.index = c?.index || 0;
     session.reviewClean = !state.courseReviews[id]?.dirty && c?.clean !== false;
   }
-  if (session.step === 1 && session.index > 0) session.grammarPassed = true;
   if (session.step >= 3) {
     session.step = 3;
     if (session.index >= l.questions.length) session.index = 0;
@@ -364,7 +463,7 @@ function startLesson(id, resume = false, asReview = false) {
   } else if (session.step === 0)
     session.index = Math.min(session.index, l.vocab.length - 1);
   else if (session.step === 1)
-    session.index = Math.min(session.index, l.sentences.length - 1);
+    session.index = Math.min(session.index, l.sentences.length);
   saveCursor();
   render();
   window.scrollTo(0, 0);
@@ -408,48 +507,183 @@ function grammarDetailPage() {
   const l = lessons[grammarDetail - 1];
   return `<div class="session-header">${button("‹ 返回语法目录", "nav", "text-button", 'data-view="grammar"')}<span>第 ${l.id} 课 · ${esc(l.title)}</span></div><section class="study-panel">${grammarCard(l.grammar, { esc, button })}${button("进入本课练习", "lesson", "primary", `data-id="${l.id}"`)}</section>`;
 }
+function phraseLine(line) {
+  return `<div class="phrase-line">${line
+    .map(
+      ([en, zh], i) =>
+        `<div class="phrase chunk-${i % 3}"><span lang="en">${words(en)}</span><small>${esc(zh)}</small></div>`,
+    )
+    .join("")}</div>`;
+}
+function vocabPanel(l) {
+  const i = session.index,
+    [en, zh] = l.vocab[i];
+  const options = (session.options ??= chooseMeanings(l, i));
+  const answer = options.indexOf(zh),
+    selected = session.selected;
+  const example = contexts[l.id]?.[i][0] ?? inContext(l, en);
+  const exampleZh =
+    contexts[l.id]?.[i][1] ?? l.sentences.find((s) => s.en === example)?.zh;
+  const picked = selected !== null,
+    correct = selected === answer;
+  const end = i + 1 >= l.vocab.length;
+  const pause =
+    i + 1 - session.groupStart >=
+      Math.min(session.groupTarget, batchSize(state, l.id)) ||
+    wordLoad(state).remainingNew === 0 ||
+    l.kind !== "lesson";
+  const first = state.recognition[l.id]?.[i];
+  const w = state.words[en.toLowerCase()];
+  const when =
+    !w || w.due <= Date.now()
+      ? "已到期"
+      : w.due - Date.now() <= 600000
+        ? "10 分钟内"
+        : new Date(w.due).toLocaleDateString("zh-CN");
+  return `<div class="session-label">选出这个词在本课的意思<span>第 ${i + 1} / ${l.vocab.length} 词</span></div>
+    <div class="word-practice"><h2 lang="en">${esc(en)}</h2>
+    ${example ? `<p lang="en">${picked ? words(example) : esc(example)}</p>` : ""}
+    ${picked && exampleZh ? `<small>${esc(exampleZh)}</small>` : ""}</div>
+    ${
+      picked
+        ? `<div class="answer-feedback ${correct ? "good" : "retry"}" role="status">
+      <strong>${esc(en)} · ${esc(zh)}</strong><p>${correct ? "这次选对了。" : selected < 0 ? "再看一遍英文，试着把意思说出来。" : `你选的是“${esc(options[selected])}”。再看一次这个词。`}
+      ${first === false && correct ? "保留首次需要帮助的记录。" : ""}下次复习 · ${when}</p></div>
+      ${!end && pause ? `<p class="fine">这组可以先停在这里。其余词可在读句子时点开，或现在接着练。</p>` : ""}
+      <div class="session-actions wrap-actions">
+       ${!end && pause ? button("先读句子", "read-now", "primary") : ""}
+       ${button(end ? "开始读句子" : pause ? "再练一组" : "下一个词", "vocab-next", !end && pause ? "outline" : "primary")}
+      </div>`
+        : `<div class="quiz-options">${options.map((option, j) => button(`<span>${String.fromCharCode(65 + j)}</span>${esc(option)}`, "recognize", "", `data-choice="${j}"`)).join("")}</div>
+    <div class="wrap-actions">${button("不认识，教我这个词", "recognize", "text-button", 'data-choice="-1"')}
+    ${l.kind !== "lesson" || wordLoad(state).remainingNew === 0 || i > 0 ? button("先读句子", "read-now", "text-button") : ""}</div>`
+    }`;
+}
+function sentencePanel(l) {
+  const i = session.index;
+  if (i === l.sentences.length || (session.asReview && i === 0)) {
+    const card = grammarCard(l.grammar, { esc, button });
+    return (
+      (session.asReview
+        ? `<details class="evidence"><summary>想不起来？重看语法</summary>${card}</details>`
+        : card) +
+      quiz(
+        l.grammar.check,
+        0,
+        1,
+        session.grammarChoice,
+        "grammar-answer",
+        "grammar-confirm",
+      )
+    );
+  }
+  const s = l.sentences[i],
+    bridge = l.bridge;
+  const plain = `<div class="sentence-study" lang="en">${words(s.en)}</div>`;
+  const split = bridge
+    ? phraseLine(bridge.lines[i])
+    : `<div class="sentence-study" lang="en">${s.chunks.map((c, j) => `<span class="chunk chunk-${j % 3}">${words(c)}</span>`).join(" ")}</div>`;
+  return `<div class="session-label">点英文查词，试着说出句意<span>${i + 1} / ${l.sentences.length}</span></div>
+    <p class="read-cue">${esc(bridge?.focus || l.goal)}</p>
+    ${
+      session.revealed
+        ? split +
+          `<p class="sentence-zh">${esc(s.zh)}</p>
+    <div class="session-actions wrap-actions">${button("遮住中文再读", "hide-hint", "outline")}
+    ${button(i === l.sentences.length - 1 ? "归纳语法" : "我理解了，下一句", "sentence-next", "primary")}</div>`
+        : plain +
+          `<div class="wrap-actions">${button("分开看看这句话", "reveal", session.seenHint ? "outline" : "primary")}${session.seenHint ? button(i === l.sentences.length - 1 ? "归纳语法" : "我理解了，下一句", "sentence-next", "primary") : ""}</div>`
+    }`;
+}
+function resultPanel(l) {
+  const row = state.firstAnswers[l.id] || [];
+  const weak = l.vocab.filter((_, i) => state.recognition[l.id]?.[i] === false);
+  const result =
+    row[3] == null
+      ? "尚无新句首答记录"
+      : row[3] === false
+        ? "新句第一次没读对。再看一遍关键词，下次复习时先别查词。"
+        : state.assisted[l.id]
+          ? "新句在查词后答对了。下次试试不查词读一遍。"
+          : "新句首次答对了，未点开查词。";
+  const due = state.courseReviews[l.id]?.due;
+  const action = session.asReview
+    ? button("查看剩余复习", "nav", "primary", 'data-view="plan"')
+    : button("今天先到这里", "nav", "primary", 'data-view="home"');
+  return `<div class="completion"><span class="eyebrow">第 ${l.id} 课 · ${session.asReview ? "复习" : "学习"}完成</span>
+    <h2>${session.asReview ? (session.reviewClean ? "本轮答对了。" : "本轮有错题。") : "本课理解检查已完成。"}</h2>
+    ${!session.asReview ? `<p>原文题首次答对 ${row.slice(0, 3).filter(Boolean).length} / 3</p><p>${result}</p>` : ""}
+    ${weak.length ? `<p>初学时需要帮助的词</p><div class="summary-chips">${weak.map(([en]) => `<span>${words(en)}</span>`).join("")}</div>` : ""}
+    <p>下次课程复习 · ${new Date(due).toLocaleString("zh-CN", { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })}</p>
+    ${action}${
+      session.asReview
+        ? button("回首页", "nav", "outline", 'data-view="home"')
+        : l.id < 120
+          ? button("继续下一课", "lesson", "outline", `data-id="${l.id + 1}"`)
+          : button("去独立阅读", "nav", "outline", 'data-view="library"')
+    }</div>`;
+}
+function passagePart(l, p, i) {
+  const lines = session.mode === "chunks" && guidedLines(l, i);
+  if (lines)
+    return `<div class="guided-lines">${lines
+      .map(
+        ([en, zh]) =>
+          `<div class="reading-line"><span lang="en">${words(en)}</span><details><summary>看句意</summary><span class="translation">${esc(zh)}</span></details></div>`,
+      )
+      .join("")}</div>`;
+  return `<p lang="en" class="${session.mode === "chunks" ? "line-reading" : ""}">${readingWords(p, session.mode)}</p>${session.mode === "zh" ? `<p class="translation">${esc(l.passage.zh[i])}</p>` : ""}`;
+}
 function renderLesson() {
   const l = lessons[session.id - 1];
   const step = session.step;
-  const names = ["重点词汇", "语法与例句", "阅读应用", "理解检查"];
+  const names = ["认词", "例句与语法", "阅读应用", "理解检查"];
   let content = "";
-  if (step === 0) {
-    const i = Math.min(session.index, l.vocab.length - 1);
-    const [en, zh] = l.vocab[i];
-    content = `<div class="session-label">本课重点词汇 <span>${i + 1} / ${l.vocab.length}</span></div><div class="vocab-flash"><span class="eyebrow">看一眼英文，在心里猜猜意思</span><h2 lang="en">${esc(en)}</h2>${session.revealed ? `<p class="word-meaning">${esc(zh)}</p>` : button("看看意思", "reveal", "outline")}<p class="fine">看词形、词性与常见含义，然后在本课句子里确认它的具体用法。</p></div><div class="session-actions">${session.revealed ? button(i === l.vocab.length - 1 ? "开始读句子" : "收进词库，继续", "vocab-next", "primary") : ""}</div>`;
-  }
-  if (step === 1) {
-    const i = Math.min(session.index, l.sentences.length - 1),
-      s = l.sentences[i];
-    content = `${grammarCard(l.grammar, { esc, button })}${session.grammarPassed ? "" : quiz(l.grammar.check, 0, 1, session.grammarChoice, "grammar-answer", "grammar-confirm")}${l.tip === l.grammar.rule ? "" : `<div class="tip-box"><span>阅读要点</span><p>${esc(l.tip)}</p></div>`}<div class="session-label">点英文词可以查意思 <span>${i + 1} / ${l.sentences.length}</span></div><div class="sentence-study" lang="en">${session.revealed ? s.chunks.map((c, j) => `<span class="chunk chunk-${j % 3}">${words(c)}</span>`).join(" ") : words(s.en)}</div>${session.revealed ? `<p class="sentence-zh">${esc(s.zh)}</p>` : button("分开看看这句话", "reveal", "outline")}<div class="session-actions">${session.revealed && session.grammarPassed ? button(i === l.sentences.length - 1 ? "进入阅读应用" : "我理解了，下一句", "sentence-next", "primary") : ""}</div>`;
-  }
+  if (step === 0) content = vocabPanel(l);
+  if (step === 1) content = sentencePanel(l);
   if (step === 2) {
-    content = `<div class="section-top"><span class="pill">阅读应用 · 原创成人训练材料</span><div class="mode-tabs">${["original", "chunks", "zh"].map((m, i) => button(["原文", "逐句", "中文帮助"][i], "mode", session.mode === m ? "chosen" : "", `data-mode="${m}"`)).join("")}</div></div><article class="reading-text"><h2 lang="en">${esc(l.passage.title)}</h2>${l.passage.paragraphs.map((p, i) => `<p lang="en" class="${session.mode === "chunks" ? "line-reading" : ""}">${readingWords(p, session?.mode || readMode)}</p>${session.mode === "zh" ? `<p class="translation">${esc(l.passage.zh[i])}</p>` : ""}`).join("")}</article><div class="session-actions">${button("读完了，检查理解", "next-step", "primary")}</div><p class="fine">先独立阅读，再按需查词和看中文。作答时尽量回到英文寻找证据。</p>`;
+    const extra = l.vocab.filter(
+      (_, i) => state.recognition[l.id]?.[i] == null,
+    );
+    const support = extra.length
+      ? `<details class="evidence"><summary>还没练过的 ${extra.length} 个重点词</summary>
+      <p class="fine">点词查看意思，想留到以后复习可以收进词库。</p>
+      <div class="summary-chips">${extra.map(([en]) => `<span>${button(esc(en), "gloss", "word", `data-word="${esc(en)}"`)}</span>`).join("")}</div></details>`
+      : "";
+    content =
+      support +
+      `<div class="section-top"><span class="pill">阅读应用 · 原创成人训练材料</span><div class="mode-tabs">${["original", "chunks", "zh"].map((m, i) => button(["原文", "逐句", "中文帮助"][i], "mode", session.mode === m ? "chosen" : "", `data-mode="${m}"`)).join("")}</div></div><article class="reading-text"><h2 lang="en">${words(l.passage.title)}</h2>${l.passage.paragraphs.map((p, i) => passagePart(l, p, i)).join("")}</article><div class="session-actions">${button("读完了，检查理解", "next-step", "primary")}</div><p class="fine">先独立阅读，再按需查词和看中文。作答时尽量回到英文寻找证据。</p>`;
   }
   if (step === 3) {
     const i = session.index,
       q = l.questions[i];
-    content = quiz(
-      q,
-      i,
-      l.questions.length,
-      session.selected,
-      "lesson-answer",
-      "quiz-next",
-    );
+    const clue = q.transfer
+      ? `<span class="eyebrow">${state.firstAnswers[l.id]?.[i] != null ? "换句再练" : "换一句试试 · 尽量先不查词"}</span>
+      <div class="ui-message" lang="en">${words(q.en)}</div>`
+      : `<details class="evidence"><summary>回原文找依据</summary>${l.passage.paragraphs.map((p) => `<p lang="en">${words(p)}</p>`).join("")}</details>`;
+    content =
+      clue +
+      quiz(
+        q,
+        i,
+        l.questions.length,
+        session.selected,
+        "lesson-answer",
+        "quiz-next",
+      );
   }
-  if (step === 4) {
-    content = `<div class="completion"><div class="completion-icon">✓</div><span class="eyebrow">第 ${l.id} 课已完成</span><h2>本课理解检查已完成。</h2><p>词汇已进入复习队列，课程复习安排在复习计划中。对照首次答题表现，再用陌生材料验证。</p><div class="summary-chips">${l.vocab.map(([en]) => `<span>${esc(en)}</span>`).join("")}</div>${session.asReview ? button("查看剩余复习", "nav", "primary", 'data-view="plan"') : l.id < 120 ? button("继续下一课", "lesson", "primary", `data-id="${l.id + 1}"`) : button("到阅读书架继续练习", "nav", "primary", 'data-view="library"')}${button("今天先到这里", "nav", "outline", 'data-view="home"')}</div>`;
-  }
+  if (step === 4) content = resultPanel(l);
   return `<div class="session-header">${button("‹ 返回首页", "nav", "text-button", 'data-view="home"')}<span>第 ${l.id} 课 · ${esc(l.title)}</span></div>${step < 4 ? `<div class="steps">${names.map((n, i) => `<span class="${i === step ? "current" : i < step ? "finished" : ""}"><b>${i < step ? "✓" : i + 1}</b>${n}</span>`).join("")}</div>` : ""}<section class="study-panel">${content}</section>`;
 }
 function quiz(q, i, total, selected, action, nextAction) {
   const answered = selected !== null,
     correct = selected === q.answer;
-  return `<div class="session-label">理解检查 <span>${i + 1} / ${total}</span></div><h2 class="quiz-prompt">${esc(q.prompt)}</h2><div class="quiz-options">${q.options.map((o, j) => button(`<span>${String.fromCharCode(65 + j)}</span>${esc(o)}`, action, `${answered && j === selected ? (correct ? "correct" : "incorrect") : ""}`, `data-choice="${j}" ${answered ? "disabled" : ""}`)).join("")}</div>${answered ? `<div class="answer-feedback ${correct ? "good" : "retry"}"><strong>${correct ? "理解对了。" : "再想一想。"}</strong><p>${esc(q.explanation)}</p></div><div class="session-actions">${button(correct ? (i === total - 1 ? "完成理解检查" : "下一题") : "重新选择", nextAction, "primary", `data-correct="${correct}"`)}</div>` : `<p class="fine">读完题目再选择，答错可以重新试。</p>`}`;
+  return `<div class="session-label">理解检查 <span>${i + 1} / ${total}</span></div><h2 class="quiz-prompt">${esc(q.prompt)}</h2><div class="quiz-options">${q.options.map((o, j) => button(`<span>${String.fromCharCode(65 + j)}</span>${esc(o)}`, action, `${answered && j === selected ? (correct ? "correct" : "incorrect") : ""}`, `data-choice="${j}" ${answered ? "disabled" : ""}`)).join("")}</div>${answered ? `<div class="answer-feedback ${correct ? "good" : "retry"}"><strong>${correct ? "理解对了。" : "再想一想。"}</strong><p>${esc(q.explanation)}</p></div><div class="session-actions">${button(correct ? (action === "grammar-answer" ? (session.asReview ? "检验阅读" : "进入阅读应用") : i === total - 1 ? "完成理解检查" : "下一题") : "重新选择", nextAction, "primary", `data-correct="${correct}"`)}</div>` : `<p class="fine">读完题目再选择，答错可以重新试。</p>`}`;
 }
 function beginReview(after = null) {
-  const queue = dueWords(state, Date.now(), 24).map((w) => w.en);
+  const queue = dueWords(state, Date.now(), wordLoad(state).reviewLimit).map(
+    (w) => w.en,
+  );
   if (!queue.length) {
     if (after) startLesson(after, true);
     else toast("现在没有到期词。");
@@ -462,7 +696,12 @@ function beginReview(after = null) {
 }
 function renderReview() {
   const w = state.words[review.queue[review.index]];
-  return `<div class="session-header">${button("‹ 暂停复习", "nav", "text-button", 'data-view="home"')}<span>轻松复习 · ${review.index + 1} / ${review.queue.length}</span></div><section class="study-panel"><div class="vocab-flash"><span class="eyebrow">看到这个词，你还记得吗？</span><h2 lang="en">${esc(w.en)}</h2>${review.revealed ? `<p class="word-meaning">${esc(w.zh)}</p>` : button("显示意思", "review-reveal", "outline")}</div>${review.revealed ? `<p class="fine center">根据看到答案前的真实感觉选择。</p><div class="rating-actions">${button("忘记了", "rating", "outline", 'data-grade="forgot"')}${button("有点印象", "rating", "outline", 'data-grade="hard"')}${button("记得", "rating", "primary", 'data-grade="remember"')}</div>` : ""}<p class="fine center">简单间隔复习，每轮最多 24 个，首页会显示全部到期数量。剩下的词会保留到后续复习。</p></section>`;
+  const l = lessons[w.lesson - 1];
+  const pair =
+    contexts[w.lesson]?.[
+      l.vocab.findIndex(([en]) => en.toLowerCase() === w.en)
+    ];
+  return `<div class="session-header">${button("‹ 暂停复习", "nav", "text-button", 'data-view="home"')}<span>词汇复习 · ${review.index + 1} / ${review.queue.length}</span></div><section class="study-panel"><div class="vocab-flash"><span class="eyebrow">看到这个词，你还记得吗？</span><h2 lang="en">${esc(w.en)}</h2>${review.revealed ? `<p class="word-meaning">${esc(w.zh)}</p><p lang="en">${esc(pair?.[0] ?? inContext(l, w.en))}</p>${pair ? `<p>${esc(pair[1])}</p>` : ""}` : button("显示意思", "review-reveal", "outline")}</div>${review.revealed ? `<p class="fine center">根据看到答案前的真实感觉选择。</p><div class="rating-actions">${button("忘记了", "rating", "outline", 'data-grade="forgot"')}${button("有点印象", "rating", "outline", 'data-grade="hard"')}${button("记得", "rating", "primary", 'data-grade="remember"')}</div>` : ""}<p class="fine center">简单间隔复习，每轮最多 ${wordLoad(state).reviewLimit} 个，首页会显示全部到期数量。剩下的词会保留到后续复习。</p></section>`;
 }
 function library() {
   return `<div class="page-heading"><div><h1>阅读书架</h1><p>先选难度合适的文章。熟悉后换一篇，试试能不能独立读懂。</p></div>${button("粘贴自己的英文", "custom", "primary")}</div><section class="source-section"><h2>转到真实英文网页</h2><p>以下是原始英文网站。先带着一个问题读，找出证据，再决定要不要查词。可复制一小段到本站自由阅读。</p><div class="source-links"><a href="https://support.microsoft.com/en-us/windows/hardware/input-devices/manage-the-language-and-keyboard-input-layout-settings-in-windows" target="_blank" rel="noopener noreferrer"><strong>Windows 语言设置帮助</strong><span>任务：显示语言和应用语言是否必须相同？找到设置路径。</span></a><a href="https://consumer.ftc.gov/articles/getting-and-out-free-trials-auto-renewals-and-negative-option-subscriptions" target="_blank" rel="noopener noreferrer"><strong>美国消费者信息 · 免费试用与续费</strong><span>任务：找出试用、收费和取消的关系，核对你理解的条件。</span></a><a href="https://www.nasa.gov/news/recently-published/" target="_blank" rel="noopener noreferrer"><strong>NASA 英文资讯</strong><span>任务：挑一篇感兴趣的文章，先读标题和首段，说出主体、事件和时间。</span></a></div><p class="fine">外部网站由各自机构维护，难度和内容会变化。下方本站文章为原创训练材料，不能当作美国新闻原文。</p></section><div class="article-grid">${articles.map((a, i) => `<button class="article-card" data-action="article" data-id="${a.id}"><div class="book-art art-${i % 4}"><span>${["Everyday", "Curiosity", "Small stories", "New ideas"][i % 4]}</span><strong lang="en">${esc(a.englishTitle)}</strong><span class="art-symbol">${["◒", "✳", "▥", "◈"][i % 4]}</span></div><div class="article-info"><span class="eyebrow">${["入门", "基础", "初级", "基础进阶", "中级", "中级拓展"][a.level]} · ${esc(a.topic)} · 约 ${a.minutes} 分钟</span><h2>${esc(a.title)}</h2><span class="text-button">开始阅读 ↗</span></div></button>`).join("")}</div>${state.saved.length ? `<section class="below"><h2>我保存的文章</h2>${state.saved.map((a) => `<div class="saved-row">${button(esc(a.title), "saved", "text-button", `data-id="${esc(a.id)}"`)}${button("移除", "delete-article", "text-button", `data-id="${esc(a.id)}"`)}</div>`).join("")}</section>` : ""}`;
@@ -488,7 +727,7 @@ function vocabulary() {
   return `<div class="page-heading"><div><h1>我的词库</h1><p>在课程里遇见的词，和阅读时主动收下的词，都在这里。</p></div>${button("复习到期词", "review", "primary")}</div><label class="search-label" for="word-search">搜索英文或中文</label><input id="word-search" type="search" value="${esc(wordFilter)}" placeholder="找一个词，例如 book"><div class="word-table"><div class="word-table-head"><span>单词 / 短语</span><span>中文意思</span><span>复习状态</span></div>${all.length ? all.map((w) => `<button class="word-row" data-word="${esc(w.en)}"><strong lang="en">${esc(w.en)}</strong><span>${esc(w.zh)}</span><small>${w.reviews === 0 ? "等待复习" : w.due <= Date.now() ? "可以复习了" : `${new Date(w.due).toLocaleDateString("zh-CN")} 再见`}</small></button>`).join("") : `<div class="empty"><h2>${wordFilter ? "没有找到这个词" : "先读一句，再收下一个词。"}</h2><p>完成第一组词练习，它们就会出现在这里。</p>${button("开始第一课", "lesson", "primary", 'data-id="1"')}</div>`}</div>`;
 }
 function settings() {
-  return `<div class="page-heading"><div><h1>学习设置</h1><p>给自己留一点空间，也给进度留一份备份。</p></div></div><section class="settings-section"><h2>今天想学多久</h2><p>调整首页的时间提醒。课程可以随时停下，回来接着读。</p><div class="mode-tabs">${[15, 30, 45].map((n) => button(`${n} 分钟`, "minutes", state.minutes === n ? "chosen" : "", `data-minutes="${n}" aria-pressed="${state.minutes === n}"`)).join("")}</div></section><section class="settings-section"><h2>备份学习进度</h2><p>进度保存在当前设备的这个浏览器。换电脑、换浏览器或清除网站数据前，请先导出，再在新设备导入。</p><div class="settings-actions">${button("导出进度备份", "export", "primary")}${button("导出旧版原始备份", "export-legacy", "outline")}${corruptBackup !== null ? button("导出受损原始记录", "export-corrupt", "outline") : ""}<label class="button outline" for="import-file">导入进度备份</label><input class="visually-hidden" id="import-file" type="file" accept=".json,application/json"></div><p class="fine">导入会替换当前进度，操作前会请你确认。网站不会把你的学习记录上传到 GitHub。</p></section><section class="settings-section"><h2>这条路线怎么学</h2><ol class="guide-list"><li>每天前15分钟处理到期词与一组新词，后15分钟学习语法和阅读。</li><li>每课先看明确的语法名称、结构、对比例句和易错点，做语法检查，再读例句。</li><li>先读英文故事，卡住时看中文帮助，再切回原文。</li><li>做理解题，答错看解释，重新选择后再继续。</li><li>每单元第9课混合复习、第10课综合检查。复习计划列出学完后第1、3、7、14、30天的课程任务。</li><li>完成十二单元后继续练习陌生文章，同时积累3000高频词。先检查英文界面操作，再检查文章理解，分别衡量进步。</li></ol><p>这是一条成人实用英语路线。英文界面熟练和文章阅读是不同能力。科技、文学、学术等文章仍有专门词汇，学完课数不能保证读懂所有文章。</p></section><section class="settings-section"><h2>为什么这样学</h2><p>课程组合了明确的词汇与语法教学、难度可理解的阅读、先回忆再反馈、间隔复习和熟悉材料的重复阅读。研究支持这些学习活动，但不证明本网页对每个人都有同样效果。</p><p>语法用来判断句子关系，词汇在语境中确认含义。看过、答对一次和长期掌握分别看待。每课保留理解题首次作答，重试后的通过不覆盖第一次表现。</p><p><a href="https://www.wgtn.ac.nz/lals/resources/paul-nations-resources/paul-nations-publications/publications/documents/1996-Four-strands.pdf" target="_blank" rel="noopener">语言课程的四个部分</a> · <a href="https://doi.org/10.1111/0023-8333.00136" target="_blank" rel="noopener">二语明确教学元分析</a> · <a href="https://doi.org/10.1002/tesq.157" target="_blank" rel="noopener">泛读元分析</a> · <a href="https://pubmed.ncbi.nlm.nih.gov/26173288/" target="_blank" rel="noopener">主动测试与分散练习综述</a></p></section><section class="settings-section"><h2>关于保存与隐私</h2><p>这是公开网页，课程可公开访问。你粘贴的文章和学习进度只保存在本机。本页不接入统计脚本、账号服务或付费模型。浏览器自带英文朗读由设备提供，声音是否可用取决于系统。</p></section>`;
+  return `<div class="page-heading"><div><h1>学习设置</h1><p>给自己留一点空间，也给进度留一份备份。</p></div></div><section class="settings-section"><h2>今天想学多久</h2><p>调整首页建议与每轮复习量，15、30、45 分钟分别最多复习 8、12、24 个词。课程可以随时停下，回来接着读。</p><div class="mode-tabs">${[15, 30, 45].map((n) => button(`${n} 分钟`, "minutes", state.minutes === n ? "chosen" : "", `data-minutes="${n}" aria-pressed="${state.minutes === n}"`)).join("")}</div></section><section class="settings-section"><h2>备份学习进度</h2><p>进度保存在当前设备的这个浏览器。换电脑、换浏览器或清除网站数据前，请先导出，再在新设备导入。</p><div class="settings-actions">${button("导出进度备份", "export", "primary")}${button("导出旧版原始备份", "export-legacy", "outline")}${corruptBackup !== null ? button("导出受损原始记录", "export-corrupt", "outline") : ""}<label class="button outline" for="import-file">导入进度备份</label><input class="visually-hidden" id="import-file" type="file" accept=".json,application/json"></div><p class="fine">导入会替换当前进度，操作前会请你确认。网站不会把你的学习记录上传到 GitHub。</p></section><section class="settings-section"><h2>这条路线怎么学</h2><ol class="guide-list"><li>按时间安排先回忆到期词，再认一小组词。刚开始可以先读句子，随时暂停。</li><li>先试着读例句，点词或分开读。再归纳语法，比较容易混淆的句子，做语法检查。</li><li>先读英文原文，卡住时看中文帮助，再切回原文。</li><li>做理解题，答错看解释，重新选择后再继续。</li><li>每单元第9课用新材料复习句型，可以跳过新词、第10课综合检查。复习计划列出学完后第1、3、7、14、30天的课程任务。</li><li>完成十二单元后继续练习陌生文章，同时积累3000高频词。先检查英文界面操作，再检查文章理解，分别衡量进步。</li></ol><p>这是一条成人实用英语路线。英文界面熟练和文章阅读是不同能力。科技、文学、学术等文章仍有专门词汇，学完课数不能保证读懂所有文章。</p></section><section class="settings-section"><h2>为什么这样学</h2><p>课程组合了明确的词汇与语法教学、难度可理解的阅读、先回忆再反馈、间隔复习和熟悉材料的重复阅读。研究支持这些学习活动，但不证明本网页对每个人都有同样效果。</p><p>语法用来判断句子关系，词汇在语境中确认含义。看过、答对一次和长期掌握分别看待。每课保留理解题首次作答，重试后的通过不覆盖第一次表现。</p><p><a href="https://www.wgtn.ac.nz/lals/resources/paul-nations-resources/paul-nations-publications/publications/documents/1996-Four-strands.pdf" target="_blank" rel="noopener">语言课程的四个部分</a> · <a href="https://doi.org/10.1111/0023-8333.00136" target="_blank" rel="noopener">二语明确教学元分析</a> · <a href="https://doi.org/10.1002/tesq.157" target="_blank" rel="noopener">泛读元分析</a> · <a href="https://pubmed.ncbi.nlm.nih.gov/26173288/" target="_blank" rel="noopener">主动测试与分散练习综述</a></p></section><section class="settings-section"><h2>关于保存与隐私</h2><p>这是公开网页，课程可公开访问。你粘贴的文章和学习进度只保存在本机。本页不接入统计脚本、账号服务或付费模型。浏览器自带英文朗读由设备提供，声音是否可用取决于系统。</p></section>`;
 }
 function showWord(word) {
   selectedWord = word;
@@ -500,6 +739,15 @@ function showWord(word) {
 document.addEventListener("click", (e) => {
   const word = e.target.closest("[data-word]");
   if (word) {
+    if (
+      session?.step === 3 &&
+      session.index === 3 &&
+      session.selected === null &&
+      state.firstAnswers[session.id]?.[3] == null
+    ) {
+      state.assisted[session.id] = true;
+      persist();
+    }
     showWord(word.dataset.word);
     return;
   }
@@ -573,8 +821,11 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (a === "grammar-confirm") {
-    if (b.dataset.correct === "true") session.grammarPassed = true;
-    else session.grammarChoice = null;
+    if (b.dataset.correct === "true") {
+      if (session.asReview) session.step = 2;
+      stepNext();
+      return;
+    } else session.grammarChoice = null;
     render();
     return;
   }
@@ -668,11 +919,12 @@ document.addEventListener("click", (e) => {
       nav("library");
       return;
     }
-    beginReview(id);
+    if (state.cursor) startLesson(id, true);
+    else beginReview(id);
     return;
   }
   if (a === "lesson") {
-    startLesson(Number(b.dataset.id));
+    startLesson(Number(b.dataset.id), true);
     return;
   }
   if (a === "review") {
@@ -681,19 +933,40 @@ document.addEventListener("click", (e) => {
   }
   if (a === "reveal") {
     session.revealed = true;
+    session.seenHint = true;
     render();
+    return;
+  }
+  if (a === "recognize") {
+    const l = lessons[session.id - 1],
+      i = session.index;
+    session.selected = Number(b.dataset.choice);
+    recordRecognition(
+      state,
+      l,
+      i,
+      session.options[session.selected] === l.vocab[i][1],
+    );
+    persist();
+    render();
+    return;
+  }
+  if (a === "read-now") {
+    stepNext();
     return;
   }
   if (a === "vocab-next") {
     const l = lessons[session.id - 1];
-    const [en, zh] = l.vocab[Math.min(session.index, l.vocab.length - 1)];
-    if (!Object.hasOwn(state.words, en.toLowerCase())) {
-      const date = localDay();
-      state.newWords[date] = (state.newWords[date] || 0) + 1;
+    if (
+      session.index + 1 - session.groupStart >=
+      Math.min(session.groupTarget, batchSize(state, l.id))
+    ) {
+      session.groupStart = session.index + 1;
+      session.groupTarget = batchSize(state, l.id);
     }
-    addWord(state, en, zh, l.id);
     session.index++;
-    session.revealed = false;
+    session.options = null;
+    session.selected = null;
     if (session.index >= l.vocab.length) stepNext();
     else {
       saveCursor();
@@ -701,14 +974,14 @@ document.addEventListener("click", (e) => {
     }
     return;
   }
-  if (a === "sentence-next") {
-    session.index++;
-    session.revealed = false;
-    if (session.index >= lessons[session.id - 1].sentences.length) stepNext();
-    else {
-      saveCursor();
-      render();
+  if (a === "hide-hint" || a === "sentence-next") {
+    if (a === "sentence-next") {
+      session.index++;
+      session.seenHint = false;
     }
+    session.revealed = false;
+    saveCursor();
+    render();
     return;
   }
   if (a === "next-step") {
@@ -723,20 +996,19 @@ document.addEventListener("click", (e) => {
   if (a === "lesson-answer") {
     session.selected = Number(b.dataset.choice);
     const q = lessons[session.id - 1].questions[session.index];
-    if (!session.asReview)
+    if (!session.asReview || q.transfer)
       recordFirstAnswer(
         state,
         session.id,
         session.index,
         session.selected === q.answer,
       );
-    else if (session.selected !== q.answer) {
+    if (session.asReview && session.selected !== q.answer) {
       session.reviewClean = false;
       if (state.courseReviews[session.id]?.due <= Date.now())
         state.courseReviews[session.id].dirty = true;
     }
     saveCursor();
-    persist();
     render();
     return;
   }
@@ -948,7 +1220,12 @@ document.addEventListener("click", (e) => {
   if (a === "save-word") {
     const meaning = b.dataset.meaning || $("#manual-meaning")?.value.trim();
     try {
-      addWord(state, selectedWord, meaning || "");
+      if (Object.hasOwn(state.words, selectedWord.toLowerCase())) {
+        $("#word-dialog").close();
+        toast("已在词库中，保留原释义和复习日期。");
+        return;
+      }
+      addWord(state, selectedWord, meaning || "", session?.id || 0);
       $("#word-dialog").close();
       reportSave("已收进词库，将在复习时再见。");
     } catch (err) {
